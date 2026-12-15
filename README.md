@@ -4,12 +4,12 @@
 
 M1 EDU is the public entry point for learning, training, and deploying reinforcement-learning policies on the Zeroth M1 humanoid robot. This repository organizes the workflow and points to the maintained training and deployment repositories.
 
-## Start here
+## Main repositories (mjlab)
 
-| Goal | Repository |
+| Task | Repository |
 | --- | --- |
-| Train and evaluate policies in simulation | [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train) |
-| Deploy an exported ONNX policy on the robot | [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy) |
+| Train and evaluate walking policies in simulation | [M1_EDU_Train_mjlab](https://github.com/ZerothRobot/M1_EDU_Train_mjlab) |
+| Deploy a walking policy on the robot | [M1_EDU_Deploy_mjlab](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab) |
 
 <div align="center">
   <img src="assets/m1-edu-lab.png" alt="M1 EDU development workspace" width="760">
@@ -23,83 +23,77 @@ M1 EDU is the public entry point for learning, training, and deploying reinforce
 
 ## Workflow
 
-```text
-M1 EDU hardware
-      │
-      ├── simulation and policy training
-      │       └── M1_EDU_Train
-      │
-      ├── policy export to ONNX
-      │
-      └── robot-side policy deployment
-              └── M1_EDU_Deploy
-```
+1. Train a walking policy in [M1_EDU_Train_mjlab](https://github.com/ZerothRobot/M1_EDU_Train_mjlab) and evaluate the checkpoint in simulation.
+2. In [M1_EDU_Deploy_mjlab](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab), export the ONNX model and policy configuration using the checkpoint and environment configuration from the same run.
+3. Package the policy with the ARM64 library, install the host on the robot, upload the package, and verify which policy loaded.
 
-The two code repositories are intentionally maintained separately. Training dependencies, simulation assets, checkpoints, and experiment logs belong in the training repository. Robot connection code, deployment configuration, ONNX models, and runtime examples belong in the deployment repository. This repository provides the shared entry point and workflow documentation.
+To try the bundled policy first, go directly to [Use the example policy](#use-the-example-policy).
 
 ## Training
 
-Open [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train) for the supported environment setup and commands.
+The [training guide](https://github.com/ZerothRobot/M1_EDU_Train_mjlab/blob/main/README.en.md) covers setup on Ubuntu 22.04 x86-64. You need glibc 2.34 or later, Git, and uv. GPU training requires an NVIDIA driver that supports CUDA 12.8.
 
-The current training repository documents the following stack:
-
-- Ubuntu 20.04 or Ubuntu 22.04
-- Python 3.8 in a Conda environment
-- NVIDIA Isaac Gym Preview 4
-- `rsl_rl`
-- `JOYIn_gym`
-
-The documented training entry point is:
+Run these commands in `M1_EDU_Train_mjlab/` to install dependencies, check the configuration, and start training.
 
 ```bash
-python JOYIn_gym/legged_gym/scripts/train.py --task=mini1_18dof_walk --num_envs=40
+uv python install 3.12
+uv sync --locked
+nvidia-smi
+uv run m1-edu-check --config-only
+bash scripts/train.sh --env.scene.num-envs 2048
 ```
 
-Use the training repository README as the source of truth for installation details, task configuration, checkpoints, and simulation troubleshooting.
+Training runs are saved under `logs/rsl_rl/m1_edu_velocity_json/<run>/`. Once a checkpoint is available, run `uv run m1-edu-play --device cpu --viewer viser` to replay the latest policy in a browser. Archive the checkpoint with `params/env.yaml`, `params/agent.yaml`, and the matching joint JSON version.
 
 ## Export and deployment
 
-After a policy has been validated in simulation, export it in the format expected by the deployment runtime and follow the instructions in [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy).
+Run the following commands in `M1_EDU_Deploy_mjlab/`. Choose one of the two options below, then package the policy. The examples assume a fresh `dist/walk-v1/` directory.
 
-The deployment repository currently documents:
+### Use the example policy
 
-- connecting the development computer and robot on the same local network
-- connecting to the robot through SSH
-- placing an ONNX policy in the deployment model directory
-- configuring observation dimensions, history stacking, joint parameters, and scaling factors
-- starting the walking demo with the selected policy
-
-The example deployment command is:
+Extract and verify the bundled policy. This option requires no PyTorch installation or training files.
 
 ```bash
-python demo_walk.py --model=model/your_model_name.onnx
+mkdir -p dist/walk-v1/export
+tar -xzf m1-edu-example-policy.tar.gz -C dist/walk-v1/export
+(cd dist/walk-v1/export && sha256sum -c SHA256SUMS)
 ```
 
-The policy configuration used during deployment must match the configuration used during training. Check the deployment repository before changing observation layout, history length, action dimensions, joint defaults, or control parameters.
+### Export your own policy
+
+Install the export dependencies from the [deployment guide](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab/blob/main/README_EN.md). Copy the selected `model_<iteration>.pt` to `training/checkpoint.pt` and the same run’s `params/env.yaml` to `training/params/env.yaml`. The export directory must not already exist.
+
+```bash
+.venv/bin/python scripts/export_policy.py \
+  --checkpoint training/checkpoint.pt \
+  --training-config training/params/env.yaml \
+  --output dist/walk-v1/export
+```
+
+### Package and deploy
+
+Use the prebuilt ARM64 library to package `policy.onnx`, `policy.json`, and the runtime files.
+
+```bash
+python3 scripts/deploy.py package --build-dir prebuilt/arm64 \
+  --policy-config dist/walk-v1/export/policy.json --output dist/walk-v1/arm64
+```
+
+The training repository’s current actuator configuration has not been verified on hardware. Before deployment, check firmware compatibility and calibration, support the robot, and disable its actuators. Follow the deployment guide to install the host, upload the policy, and reboot. Keep the actuators disabled while checking the model, weight hash, and startup log.
 
 ## Repository roles
 
-### This repository
-
-- provides the M1 EDU project entry point
-- documents the simulation-to-robot workflow
-- links the maintained public repositories
-- records project-level guidance that applies across the workflow
-
-### [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train)
-
-- contains the Isaac Gym training environment
-- contains the M1 task configuration and training scripts
-- contains the bundled `JOYIn_gym` and `rsl_rl` source trees
-- contains simulation resources and experiment outputs tracked by that repository
-
-### [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy)
-
-- contains the ROS 2 deployment examples
-- contains robot communication and control code
-- contains deployment configuration and example ONNX policies
-- contains robot API and setup references under `api/`
+| Repository | Responsibilities |
+| --- | --- |
+| This repository | Project navigation, workflow documentation, and instructions that span both repositories |
+| [M1_EDU_Train_mjlab](https://github.com/ZerothRobot/M1_EDU_Train_mjlab) | mjlab task configuration, simulation assets, training scripts, policy playback, and training logs |
+| [M1_EDU_Deploy_mjlab](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab) | Policy export, CPU inference library, C API, example policy, host package, and deployment scripts |
 
 ## Getting help
 
-For training failures, task configuration, or simulation behavior, open an issue in [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train). For robot connectivity, ROS 2 runtime behavior, policy loading, or deployment failures, open an issue in [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy). Use this repository for project-level documentation and navigation issues.
+Report task configuration, training, and simulation playback issues in the [training repository](https://github.com/ZerothRobot/M1_EDU_Train_mjlab/issues). Report export, packaging, connectivity, and policy loading issues in the [deployment repository](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab/issues). Use this repository for project documentation and navigation issues.
+
+## Legacy repositories (Isaac Gym)
+
+- [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train)
+- [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy)

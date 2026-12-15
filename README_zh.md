@@ -4,12 +4,12 @@
 
 M1 EDU 是元点智能 M1 人形机器人学习、训练和部署强化学习策略的公开入口仓库。本仓库负责整理完整工作流，并链接持续维护的训练仓库和部署仓库。
 
-## 从这里开始
+## 主仓库（mjlab）
 
-| 目标 | 仓库 |
+| 任务 | 仓库 |
 | --- | --- |
-| 在仿真环境中训练和评估策略 | [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train) |
-| 将导出的 ONNX 策略部署到机器人 | [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy) |
+| 在仿真环境中训练和评估行走策略 | [M1_EDU_Train_mjlab](https://github.com/ZerothRobot/M1_EDU_Train_mjlab) |
+| 将行走策略部署到机器人 | [M1_EDU_Deploy_mjlab](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab) |
 
 <div align="center">
   <img src="assets/m1-edu-lab.png" alt="M1 EDU 开发工作台" width="760">
@@ -23,83 +23,77 @@ M1 EDU 是元点智能 M1 人形机器人学习、训练和部署强化学习策
 
 ## 工作流
 
-```text
-M1 EDU 机器人
-      │
-      ├── 仿真与策略训练
-      │       └── M1_EDU_Train
-      │
-      ├── 将策略导出为 ONNX
-      │
-      └── 机器人端策略部署
-              └── M1_EDU_Deploy
-```
+1. 在 [M1_EDU_Train_mjlab](https://github.com/ZerothRobot/M1_EDU_Train_mjlab) 中训练行走策略，在仿真中回放并评估检查点。
+2. 在 [M1_EDU_Deploy_mjlab](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab) 中使用同一次训练的检查点和环境配置导出 ONNX 模型与策略配置。
+3. 将模型、策略配置与 ARM64 策略库打包，按部署仓库说明安装宿主、上传策略并核对加载结果。
 
-两个代码仓库保持独立维护。训练依赖、仿真资源、检查点和实验日志归属于训练仓库。机器人连接代码、部署配置、ONNX 模型和运行示例归属于部署仓库。本仓库提供统一入口和工作流说明。
+如需先部署示例策略，可直接从下文的“使用示例策略”开始。
 
 ## 训练
 
-环境配置和命令请进入 [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train) 查看。
+[训练指南](https://github.com/ZerothRobot/M1_EDU_Train_mjlab/blob/main/README.md)已在 Ubuntu 22.04 x86-64 环境下验证。需要 glibc 2.34 或更高版本、Git 和 uv。GPU 训练需要支持 CUDA 12.8 的 NVIDIA 驱动。
 
-训练仓库当前说明的技术栈包括：
-
-- Ubuntu 20.04 或 Ubuntu 22.04
-- Conda 环境中的 Python 3.8
-- NVIDIA Isaac Gym Preview 4
-- `rsl_rl`
-- `JOYIn_gym`
-
-当前文档中的训练入口为：
+在 `M1_EDU_Train_mjlab/` 中安装依赖、检查配置并启动训练。
 
 ```bash
-python JOYIn_gym/legged_gym/scripts/train.py --task=mini1_18dof_walk --num_envs=40
+uv python install 3.12
+uv sync --locked
+nvidia-smi
+uv run m1-edu-check --config-only
+bash scripts/train.sh --env.scene.num-envs 2048
 ```
 
-安装细节、任务配置、检查点和仿真故障排查以训练仓库 README 为准。
+训练结果保存在 `logs/rsl_rl/m1_edu_velocity_json/<运行目录>/`。生成检查点后，运行 `uv run m1-edu-play --device cpu --viewer viser`，在浏览器中回放最新策略。归档时保留检查点、`params/env.yaml`、`params/agent.yaml` 和对应的关节 JSON 版本。
 
 ## 导出与部署
 
-在仿真环境中验证策略后，请按照 [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy) 中的说明，将策略导出为部署运行时需要的格式并部署到机器人。
+以下命令在 `M1_EDU_Deploy_mjlab/` 中执行。选择一种方式准备策略，再执行打包步骤。示例使用全新的 `dist/walk-v1/` 目录。
 
-部署仓库当前包含以下内容：
+### 使用示例策略
 
-- 将开发电脑与机器人连接到同一局域网
-- 通过 SSH 连接机器人
-- 将 ONNX 策略放入部署模型目录
-- 配置观测维度、历史观测堆叠、关节参数和缩放因子
-- 使用指定策略启动行走示例
-
-示例部署命令为：
+解压并校验仓库附带的策略。此步骤无需 PyTorch 或训练文件。
 
 ```bash
-python demo_walk.py --model=model/your_model_name.onnx
+mkdir -p dist/walk-v1/export
+tar -xzf m1-edu-example-policy.tar.gz -C dist/walk-v1/export
+(cd dist/walk-v1/export && sha256sum -c SHA256SUMS)
 ```
 
-部署时使用的策略配置必须与训练时保持一致。修改观测布局、历史长度、动作维度、关节默认值或控制参数前，请先核对部署仓库中的说明。
+### 导出自训练策略
+
+按[部署指南](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab/blob/main/README.md)安装导出依赖。将选定的 `model_<迭代号>.pt` 复制为 `training/checkpoint.pt`，将同一次训练的 `params/env.yaml` 复制到 `training/params/env.yaml`。导出目录必须尚未创建。
+
+```bash
+.venv/bin/python scripts/export_policy.py \
+  --checkpoint training/checkpoint.pt \
+  --training-config training/params/env.yaml \
+  --output dist/walk-v1/export
+```
+
+### 打包与真机部署
+
+以下命令使用预编译 ARM64 策略库，将 `policy.onnx`、`policy.json` 和运行所需文件打包。
+
+```bash
+python3 scripts/deploy.py package --build-dir prebuilt/arm64 \
+  --policy-config dist/walk-v1/export/policy.json --output dist/walk-v1/arm64
+```
+
+训练仓库当前的执行器配置尚未经过真机验证。部署前核对固件兼容性和标定状态，支撑好机器人并使其失能。按部署指南安装宿主、上传策略并重启，在失能状态下核对模型、权重哈希和启动日志。
 
 ## 仓库职责
 
-### 本仓库
-
-- 提供 M1 EDU 项目入口
-- 记录从仿真到机器人的工作流
-- 链接持续维护的公开仓库
-- 记录适用于整个工作流的项目级说明
-
-### [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train)
-
-- 包含 Isaac Gym 训练环境
-- 包含 M1 任务配置和训练脚本
-- 包含 `JOYIn_gym` 与 `rsl_rl` 源码目录
-- 包含由该仓库管理的仿真资源和实验输出
-
-### [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy)
-
-- 包含 ROS 2 部署示例
-- 包含机器人通信和控制代码
-- 包含部署配置和 ONNX 策略示例
-- 在 `api/` 下提供机器人 API 和环境配置参考
+| 仓库 | 职责 |
+| --- | --- |
+| 本仓库 | 提供项目入口、工作流说明和跨仓库操作指引 |
+| [M1_EDU_Train_mjlab](https://github.com/ZerothRobot/M1_EDU_Train_mjlab) | 维护 mjlab 任务配置、仿真资源、训练脚本、策略回放和训练日志 |
+| [M1_EDU_Deploy_mjlab](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab) | 提供策略导出工具、CPU 推理库、C 接口、示例策略、宿主包及部署脚本 |
 
 ## 获取帮助
 
-训练失败、任务配置或仿真行为问题，请在 [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train) 中提交 Issue。机器人连接、ROS 2 运行时、策略加载或部署失败，请在 [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy) 中提交 Issue。项目级文档和导航问题请在本仓库反馈。
+任务配置、训练和仿真回放问题请在[训练仓库](https://github.com/ZerothRobot/M1_EDU_Train_mjlab/issues)反馈。模型导出、打包、机器人连接和策略加载问题请在[部署仓库](https://github.com/ZerothRobot/M1_EDU_Deploy_mjlab/issues)反馈。项目文档和导航问题请在本仓库反馈。
+
+## 旧版本（Isaac Gym）
+
+- [M1_EDU_Train](https://github.com/ZerothRobot/M1_EDU_Train)
+- [M1_EDU_Deploy](https://github.com/ZerothRobot/M1_EDU_Deploy)
